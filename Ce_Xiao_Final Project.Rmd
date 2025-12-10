@@ -1,0 +1,151 @@
+---
+title: "BIOE 5115 Final Project"
+output: html_document
+date: "2025-12-10"
+---
+
+```{r}
+library(deSolve)
+library(ggplot2)
+
+#dosing pattern function
+# scenario = 1 : full 10-day continuous dosing
+# scenario = 2 : shortened course (e.g. 3 days)
+# scenario = 3 : intermittent / inconsistent dosing
+dosing_input <- function(t, parms) {
+  with(as.list(parms), {
+    A_in <- 0
+    
+    # full 10 days (10 * 24 = 240 小时)
+    if (scenario == 1) {
+      if (t <= 240) {
+        A_in <- A0
+      } else {
+        A_in <- 0
+      }
+    }
+    if (scenario == 2) {
+      if (t <= t_short) {
+        A_in <- A0
+      } else {
+        A_in <- 0
+      }
+    }
+    
+    # intermittent / inconsistent dosing
+    if (scenario == 3) {
+      day      <- floor(t / 24)
+      hour_day <- t - day * 24
+      
+      if (day < n_days_treat) {
+        if (!(day %in% c(3, 6))) {
+          if (hour_day <= on_hours) {
+            A_in <- A0
+          } else {
+            A_in <- 0
+          }
+        } else {
+          A_in <- 0
+        }
+      } else {
+        A_in <- 0
+      }
+    }
+    
+    return(A_in)
+  })
+}
+
+#ODE model with dosing
+chemo_resist <- function(t, state, parms) {
+  with(as.list(c(state, parms)), {
+    
+    # Monod growth
+    g <- mu_max * C / (Ks + C)
+    
+    A_in <- dosing_input(t, parms)
+
+    dC <- D*(C0 - C) - q * g * (N + R)
+    dA <- D*(A_in - A)
+    
+    dN <- g*N - alpha*A*N - m*N - D*N
+    dR <- g*R - alpha_R*A*R + m*N - D*R
+    
+    list(c(dC, dA, dN, dR))
+  })
+}
+
+```
+# Parameter Settings
+```{r}
+# 1 = full 10 days
+# 2 = shortened course
+# 3 = intermittent / inconsistent
+scenario_choice <- 2
+
+parms <- c(
+  mu_max = 0.5,
+Ks     = 1.0,
+q      = 0.1,
+D      = 0.1,
+C0     = 10,
+
+A0     = 1.5,
+alpha  = 0.5,
+alpha_R= 0.35,
+m      = 0.003,
+  
+  scenario    = scenario_choice,
+  t_short     = 72,
+  n_days_treat= 10,
+  on_hours    = 8
+)
+state <- c(
+  C = 5,
+  A = 0,
+  N = 1,
+  R = 1e-3
+)
+
+times <- seq(0, 240, by = 0.1)
+
+out <- ode(y = state, times = times, func = chemo_resist, parms = parms)
+out <- as.data.frame(out)
+
+```
+
+```{r}
+#solve ODE
+out <- ode(y = state, times = times, func = chemo_resist, parms = parms)
+out <- as.data.frame(out)
+
+#Plot 1: N and R over time
+df_NR <- rbind(
+  data.frame(time = out$time, value = out$N, type = "N (susceptible)"),
+  data.frame(time = out$time, value = out$R, type = "R (resistant)")
+)
+
+ggplot(df_NR, aes(x = time, y = value, color = type)) +
+  geom_line(linewidth = 1.1) +
+  theme_bw() +
+  labs(title = "Dynamics of susceptible (N) and resistant (R) bacteria",
+       x = "Time",
+       y = "Bacterial density",
+       color = "Population")
+
+#Plot 2: C and A over time
+df_CA <- rbind(
+  data.frame(time = out$time, value = out$C, var = "C (nutrient)"),
+  data.frame(time = out$time, value = out$A, var = "A (antibiotic)")
+)
+
+ggplot(df_CA, aes(x = time, y = value, color = var)) +
+  geom_line(linewidth = 1.1) +
+  theme_bw() +
+  labs(title = "Nutrient (C) and Antibiotic (A) dynamics",
+       x = "Time",
+       y = "Concentration",
+       color = "Variable")
+
+
+```
